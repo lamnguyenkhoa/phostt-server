@@ -209,7 +209,52 @@ After editing `.env`, restart the service to apply the change.
 ## Machines without internet access
 
 `uv sync` downloads Python and all packages, and the first start downloads the model,
-so an offline machine needs those files brought in first. On a machine with internet
-running the same OS, download the packages into a folder. Copy that folder over, along
-with uv's Python install and the `models/` folder, then run `uv sync --offline`
-pointed at it. There is no script for this yet.
+so an offline machine needs everything brought in ready-made.
+
+### Windows (x64): offline bundle
+
+On a Windows x64 machine **with** internet, in the project folder:
+
+```powershell
+powershell -ExecutionPolicy ByPass -File packaging\make-offline-bundle.ps1
+```
+
+This writes `dist\phostt-server-offline.zip` (about 360 MB). It contains a portable
+Python 3.12 with every package from `uv.lock` already installed, plus `src\`,
+`static\`, `models\` and a `run-phostt-server.bat` that uses the bundled Python. The
+target needs no uv, no Python, no Visual C++ Redistributable and no internet. The script
+checks that every package imports from the bundle before zipping it.
+
+On the target (Windows 10/11 or Windows Server 2016+, x64):
+
+1. Unzip to a folder the server's account can write to, e.g. `C:\phostt-server`
+   (not `C:\Program Files`: the server writes `models\hotwords.active.txt` at startup).
+2. Optional: copy `.env.example` to `.env` and edit it.
+3. Double-click `run-phostt-server.bat`.
+
+If the zip came from a network share or download and Windows blocks the bat, unblock
+the files first: `Get-ChildItem -Recurse C:\phostt-server | Unblock-File`.
+
+The firewall, HTTPS and Startup-folder/Task Scheduler steps in the [Windows](#windows)
+section apply unchanged; `make_cert.py` runs as `python\python.exe src\make_cert.py`.
+For NSSM, run the bundled Python directly instead of uv:
+
+```powershell
+nssm install phostt-stt C:\phostt-server\python\python.exe "-m dotenv -f .env run --no-override -- C:\phostt-server\python\python.exe src\main.py"
+nssm set phostt-stt AppDirectory C:\phostt-server
+nssm set phostt-stt AppStdout C:\phostt-server\server.log
+nssm set phostt-stt AppStderr C:\phostt-server\server.log
+nssm start phostt-stt
+```
+
+(Without a `.env`, use just `src\main.py` as the arguments.) The bundle has no uv, so
+it can run as LocalSystem; no `ObjectName` is needed.
+
+To update the server, rebuild the bundle and replace the folder, keeping `.env` and
+any `*.pem` files.
+
+### Linux
+
+Not scripted yet. On a machine with internet running the same OS and CPU architecture,
+download the packages into a folder. Copy that folder over, along with uv's Python
+install and the `models/` folder, then run `uv sync --offline` pointed at it.

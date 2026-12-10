@@ -7,3 +7,4 @@ models
 server.log
 *.zip
 *.rar
+dist
