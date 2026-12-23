@@ -32,7 +32,7 @@ if (-not (Get-Command uv -ErrorAction SilentlyContinue)) { throw "uv is not on P
 
 # 1. Make sure .venv matches uv.lock, and the model is downloaded.
 Invoke-Checked uv @("sync", "--frozen")
-if (-not (Test-Path "models\encoder.int8.onnx") -or -not (Test-Path "models\silero_vad.onnx")) {
+if (-not (Test-Path "models\encoder.int8.onnx") -or -not (Test-Path "models\silero_vad.onnx") -or -not (Test-Path "models\punctuation\MODEL_LICENSE.md")) {
     Invoke-Checked uv @("run", "--frozen", "src/download_model.py")
 }
 
@@ -65,7 +65,7 @@ Copy-Item (Join-Path $PSScriptRoot "offline-run-phostt-server.bat") (Join-Path $
 
 # 6. Smoke test: every package imports from the bundle's Python alone (-I ignores the
 #    environment and user site-packages).
-Invoke-Checked $py @("-I", "-c", "import sherpa_onnx, fastapi, uvicorn, multipart, numpy, imageio_ffmpeg, cryptography, dotenv, websockets, httptools; print('imports OK')")
+Invoke-Checked $py @("-I", "-c", "import sherpa_onnx, onnxruntime, fastapi, uvicorn, multipart, numpy, imageio_ffmpeg, cryptography, dotenv, websockets, httptools; print('imports OK')")
 Invoke-Checked $py @("-I", "-c", "import imageio_ffmpeg, os; p = imageio_ffmpeg.get_ffmpeg_exe(); assert os.path.isfile(p), p; print('ffmpeg OK')")
 
 # 7. Zip it (bsdtar ships with Windows 10+ and handles large files better than Compress-Archive).

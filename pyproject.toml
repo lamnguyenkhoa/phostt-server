@@ -13,8 +13,12 @@ dependencies = [
     "sherpa-onnx-core==1.13.8",
     "numpy",
     "imageio-ffmpeg",
+    "onnxruntime",  # punctuation model; sherpa-onnx has its own private copy
     "cryptography",
 ]
+
+[dependency-groups]
+dev = ["pytest", "httpx"]
 
 [tool.uv]
 package = false

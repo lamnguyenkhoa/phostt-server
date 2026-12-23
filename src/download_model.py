@@ -87,5 +87,37 @@ def download(model_dir: Path = paths.MODEL_DIR) -> Path:
     return model_dir
 
 
+# Punctuation and capitals for /transcribe?format=true (weights: CC BY-SA 4.0, so
+# MODEL_LICENSE.md must travel with them).
+PUNCTUATION_DIR = "punctuation"
+PUNCTUATION_URL = ("https://huggingface.co/cun-research/CunCAPU/resolve/"
+                   "003140e6a1d7cc6b1ec18ccc69c5c1961ac750c9/")
+PUNCTUATION_FILES = {  # name -> SHA-256
+    "cun-capu.onnx": "99b0e6bf45ff0e536e0d2d47056e80382e5462340ad7a4d5fb8fedfcc1f5946e",
+    "vocab.json": "e9bc783a336ec9396e20891bd877b1a35d41db51d8434b20f946117e5660de7f",
+    "MODEL_LICENSE.md": None,
+}
+
+
+def download_punctuation(model_dir: Path = paths.MODEL_DIR) -> Path:
+    """Fetch the ~6 MB punctuation model into model_dir/punctuation if it is missing."""
+    dest = model_dir / PUNCTUATION_DIR
+    dest.mkdir(parents=True, exist_ok=True)
+    for name, sha256 in PUNCTUATION_FILES.items():
+        if (dest / name).is_file():
+            continue
+        print(f"Downloading {PUNCTUATION_URL}{name} ...")
+        with urllib.request.urlopen(PUNCTUATION_URL + name, timeout=15) as resp:
+            data = resp.read()
+        if sha256 and hashlib.sha256(data).hexdigest() != sha256:
+            raise RuntimeError(f"Checksum mismatch for {name}")
+        part = dest / (name + ".part")
+        part.write_bytes(data)
+        part.replace(dest / name)
+    return dest
+
+
 if __name__ == "__main__":
-    download(Path(sys.argv[1]) if len(sys.argv) > 1 else paths.MODEL_DIR)
+    target = Path(sys.argv[1]) if len(sys.argv) > 1 else paths.MODEL_DIR
+    download(target)
+    download_punctuation(target)

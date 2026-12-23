@@ -48,6 +48,8 @@ Do not rebuild it from the preview stream. Use the original recording, ideally a
 <p>Add <code>?words=true</code> to also get each word with its start and end time in seconds:
 <code>{"text": "...", "words": [{"word": "tìm", "start": 0.52, "end": 0.8}, ...]}</code>.
 Times are approximate: the model marks roughly where a word starts, and a word ends where the next one starts.</p>
+<p>Add <code>?format=true</code> to also get readable text with digits, punctuation and capitals:
+<code>{"text": "cô sẽ cho năm chục tỷ", "formatted": "Cô sẽ cho 50 tỷ."}</code>.</p>
 
 <h3>Example: browser (JavaScript)</h3>
 <p>The essentials only. This page's own source (view source) is the full version, with auto-stop on silence and error handling.

@@ -37,14 +37,20 @@ uv run src/main.py --ssl-certfile cert.pem --ssl-keyfile key.pem
 - `POST /transcribe` takes a multipart file upload (`file`) and returns `{"text": "..."}`.
   It accepts any format ffmpeg decodes (WAV, MP3, browser WebM/Opus, M4A, …).
   `?words=true` adds `"words": [{"word", "start", "end"}]` (seconds, approximate).
+  `?format=true` adds `"formatted"`: the same words with digits, punctuation and capitals
+  ("Cô sẽ cho 50 tỷ."). It can't fix misheard words, and `text` stays as it is.
 - `WS /ws/stream` gives a live preview. Send raw PCM16LE mono 16kHz binary frames. You
   receive `{"text": "..."}` messages, each holding the whole preview so far, about once a
   second. Close the socket when done, then POST the recording to `/transcribe` for the
   final text.
-- `GET /health` returns `{"status": "ok", "device": "cpu" | "cuda", "model": "..."}`.
+- `GET /health` returns `{"status": "ok", "device": "cpu" | "cuda", "model": "...", "formatting": true}`.
+  `formatting` is false when the punctuation model could not be loaded.
 
-Silence or noise returns `""` (a Silero VAD gate filters it out). The output has no
-punctuation and is lowercased by default (`TEXT_CASE`).
+Silence or noise returns `""` (a Silero VAD gate filters it out). `text` has no
+punctuation and is lowercased by default (`TEXT_CASE`); `formatted` is the readable version.
+
+Formatting uses [CunCAPU](https://huggingface.co/cun-research/CunCAPU) (weights
+CC BY-SA 4.0, derived from dragonSwing/vibert-capu), downloaded to `models/punctuation/`.
 
 ## Test pages
 

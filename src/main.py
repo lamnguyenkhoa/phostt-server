@@ -23,9 +23,11 @@ import sherpa_onnx
 from fastapi import FastAPI, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 
+import formatting
 import hotwords
 import paths
-from download_model import MODEL_ID, VAD_FILE, download, model_present
+from download_model import (MODEL_ID, PUNCTUATION_DIR, VAD_FILE, download,
+                            download_punctuation, model_present)
 
 MODEL_DIR = Path(os.environ.get("MODEL_DIR") or paths.MODEL_DIR)
 SAMPLE_RATE = 16000
@@ -140,6 +142,11 @@ async def lifespan(app: FastAPI):
         "Model loaded from %s (provider=%s, threads=%d, decoding=%s)",
         MODEL_DIR, provider, NUM_THREADS, DECODING_METHOD,
     )
+    try:
+        await asyncio.to_thread(download_punctuation, MODEL_DIR)
+    except Exception as exc:  # e.g. no internet: only ?format=true is affected
+        logger.warning("Could not download the punctuation model: %s", exc)
+    await asyncio.to_thread(formatting.load, MODEL_DIR / PUNCTUATION_DIR)
     yield
     model_state.clear()
 
@@ -289,15 +296,22 @@ def _long_audio_cuts(audio: np.ndarray) -> "list[int]":
 
 
 @app.post("/transcribe")
-async def transcribe(file: UploadFile, words: bool = False):
-    """words=true adds per-word start/end times: {"text", "words": [{word, start, end}]}."""
+async def transcribe(file: UploadFile, words: bool = False, format: bool = False):
+    """words=true adds per-word start/end times: {"text", "words": [{word, start, end}]}.
+    format=true adds "formatted": the text with digits, punctuation and capitals."""
     raw_bytes = await file.read()
     # Run decode + inference off the event loop so live-preview sockets stay responsive.
     audio = await asyncio.to_thread(load_audio, raw_bytes)
-    if not words:
-        return {"text": await asyncio.to_thread(transcribe_array, audio)}
     text, word_times = await asyncio.to_thread(transcribe_array, audio, True)
-    return {"text": text, "words": word_times}
+    response = {"text": text}
+    if words:
+        response["words"] = word_times
+    if format:
+        # The rules and the model expect lowercase, whatever TEXT_CASE is; the aliases
+        # then put back the casing from hotwords.txt ("Zalo").
+        plain = model_state["fix_aliases"](text.lower())
+        response["formatted"] = await asyncio.to_thread(formatting.format_text, plain)
+    return response
 
 
 class _PauseFinder:
@@ -429,7 +443,8 @@ async def stream(websocket: WebSocket):
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "device": model_state.get("device", PROVIDER), "model": MODEL_ID}
+    return {"status": "ok", "device": model_state.get("device", PROVIDER), "model": MODEL_ID,
+            "formatting": formatting.ready()}
 
 
 if __name__ == "__main__":
