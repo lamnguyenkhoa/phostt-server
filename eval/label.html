@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Correct transcripts</title>
+<style>
+body { font: 16px/1.5 system-ui, sans-serif; max-width: 820px; margin: 24px auto; padding: 0 16px; color: #222; }
+h1 { font-size: 20px; margin: 0 0 8px; }
+#list { display: flex; flex-wrap: wrap; gap: 4px; margin: 12px 0; }
+#list button { width: 38px; padding: 4px 0; border: 1px solid #bbb; border-radius: 4px; background: #fff; }
+#list .done { background: #cdebd0; } #list .skip { background: #ddd; color: #666; }
+#list [aria-current] { outline: 3px solid #2563eb; }
+audio { width: 100%; }
+textarea { box-sizing: border-box; width: 100%; height: 190px; font: 19px/1.6 system-ui, sans-serif; padding: 10px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0; }
+button { font: inherit; padding: 6px 14px; cursor: pointer; }
+#save { background: #2563eb; color: #fff; border: 0; border-radius: 4px; }
+.hint { color: #555; font-size: 14px; } #message { font-weight: 600; } #message.error { color: #b91c1c; }
+</style>
+</head>
+<body>
+<h1>Clip <span id="current"></span> <span class="hint" id="progress"></span></h1>
+<details open><summary>How to correct</summary>
+<ul class="hint">
+<li>Write what is <b>said</b>, including repeats and fillers (à, ờ). Fix misheard words, punctuation, capitals and numbers.</li>
+<li>Numbers as you would want to read them: 50 tỷ, 45%, năm 2026, 5 đến 10 năm. Keep "một" in words when it just means "a".</li>
+<li>Clips are cut from longer recordings. If the end is cut off mid-sentence, <b>leave out the last full stop</b>.</li>
+<li>Put a full stop where you would, not where the draft did. If the draft is right, just save it.</li>
+<li>Skip clips that are mostly English, music or impossible to hear.</li>
+</ul></details>
+<div id="list"></div>
+<audio id="audio" controls></audio>
+<div class="row hint">Ctrl+Space play/pause · Ctrl+← back 2 s · Ctrl+Enter save and next
+<label>Speed <select id="speed"><option>0.75</option><option selected>1</option><option>1.25</option></select></label></div>
+<textarea id="text" spellcheck="false" lang="vi" aria-label="Corrected text"></textarea>
+<div class="row"><button id="save">Save and next</button><button id="skip">Skip clip</button>
+<button id="reset">Back to draft</button><span id="message" role="status"></span></div>
+<p class="hint">Raw words: <span id="raw"></span></p>
+<script>
+const $ = (id) => document.getElementById(id);
+let clips, saved, at = 0, url;
+const unsaved = {};  // edits not saved yet, kept when you move between clips
+const clip = () => clips[at];
+const baseline = () => saved[clip().id]?.text || clip().draft;
+
+function say(text, error = false) { $("message").textContent = text; $("message").className = error ? "error" : ""; }
+
+function drawList() {
+  $("list").replaceChildren(...clips.map((c, i) => {
+    const b = document.createElement("button");
+    b.textContent = c.id;
+    b.className = saved[c.id]?.status || "";
+    if (i === at) b.setAttribute("aria-current", "true");
+    b.onclick = () => show(i);
+    return b;
+  }));
+  const count = Object.keys(saved).length;
+  $("progress").textContent = `${count} of ${clips.length} finished`;
+}
+
+async function show(i) {
+  at = i;
+  const c = clip();
+  $("current").textContent = c.id;
+  $("text").value = unsaved[c.id] ?? baseline();
+  $("raw").textContent = c.text;
+  $("audio").pause();
+  drawList();
+  try {
+    // As a blob, so seeking works without range requests.
+    const res = await fetch(`/audio/${c.id}`);
+    if (!res.ok) throw new Error(res.status);
+    const blob = await res.blob();
+    if (clip() !== c) return;
+    if (url) URL.revokeObjectURL(url);
+    $("audio").src = url = URL.createObjectURL(blob);
+    $("audio").playbackRate = Number($("speed").value);
+    $("audio").play().catch(() => {});  // blocked until the first click on the page
+  } catch (err) { say("Could not load the audio: " + err.message, true); }
+}
+
+let saving = false;
+async function save(status) {
+  if (saving) return;
+  const c = clip(), text = $("text").value.trim();
+  if (status === "done" && !text) return say("The text is empty. Use Skip instead.", true);
+  saving = true;
+  try {
+    const res = await fetch("/save", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: c.id, status, text }) });
+    if (!res.ok) throw new Error(res.status);
+  } catch (err) {
+    return say("NOT saved (is label.py still running?): " + err.message, true);
+  } finally { saving = false; }
+  saved[c.id] = { status, text };
+  delete unsaved[c.id];
+  say(`Clip ${c.id} ${status === "done" ? "saved" : "skipped"}`);
+  const left = clips.map((_, i) => (at + 1 + i) % clips.length).find((i) => !saved[clips[i].id]);
+  if (left === undefined) { drawList(); return say("All clips finished. Thank you!"); }
+  show(left);
+}
+
+$("text").oninput = () => { unsaved[clip().id] = $("text").value; };
+$("save").onclick = () => save("done");
+$("skip").onclick = () => save("skip");
+$("reset").onclick = () => { $("text").value = unsaved[clip().id] = clip().draft; };
+$("speed").onchange = () => { $("audio").playbackRate = Number($("speed").value); };
+document.onkeydown = (e) => {
+  if (!e.ctrlKey) return;
+  const a = $("audio");
+  if (e.key === "Enter") save("done");
+  else if (e.code === "Space") a.paused ? a.play() : a.pause();
+  else if (e.key === "ArrowLeft") a.currentTime = Math.max(0, a.currentTime - 2);
+  else return;
+  e.preventDefault();
+};
+window.onbeforeunload = (e) => { if (Object.keys(unsaved).length) e.preventDefault(); };
+
+(async () => {
+  ({ clips, saved } = await (await fetch("/clips")).json());
+  show(Math.max(0, clips.findIndex((c) => !saved[c.id])));
+})();
+</script>
+</body>
+</html>

@@ -10,6 +10,7 @@
 <h1>phostt Transcribe Test</h1>
 <p>Records locally; transcribes once (via POST /transcribe) only after you stop — either by clicking Stop or after silence auto-stops it.
 With live preview on, audio is also streamed to /ws/stream while you speak, and the rough preview (grey) is replaced by the whole-recording result when it arrives.
+The final result has digits, punctuation and capitals added; the raw text is shown below it.
 Phone mode makes the mic sound like a phone call, for testing in call-like conditions. After each session you can download the audio and the preview timeline.</p>
 <button id="start">Start</button>
 <button id="stop" disabled>Stop</button>
@@ -23,6 +24,7 @@ Phone mode makes the mic sound like a phone call, for testing in call-like condi
 </div>
 <div id="status">idle</div>
 <div id="transcript"></div>
+<p id="raw" class="hint"></p>
 <div id="downloads"></div>
 
 <script type="module" src="js/mic.js"></script>

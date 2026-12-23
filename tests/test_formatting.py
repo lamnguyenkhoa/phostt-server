@@ -27,6 +27,13 @@ def test_keeps_hotword_casing(loaded):
 
 
 @needs_model
+def test_fillers_are_not_capitalized(loaded):
+    text = "vì như vậy á mình bắt buộc phải chuyển nó về văn hóa việt nam nên á thỉnh thoảng á mình chấp nhận"
+    assert "Á" not in formatting.format_text(text)
+    assert "châu Á" in formatting.format_text("việt nam là một nước ở châu á").replace("Châu", "châu")
+
+
+@needs_model
 def test_long_text_keeps_every_word(loaded):
     text = " ".join(["tôi không tin vào lời nói của cô ấy khi điều tra ra"] * 120)  # 3 windows
     out = [re.sub(r"[.,:?!]$", "", w).lower() for w in formatting.format_text(text).split()]

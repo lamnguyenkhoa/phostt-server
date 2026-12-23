@@ -8,3 +8,4 @@ server.log
 *.zip
 *.rar
 dist
+eval/data

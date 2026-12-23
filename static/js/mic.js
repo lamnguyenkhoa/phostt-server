@@ -16,6 +16,7 @@ const phoneBox = document.getElementById("phone-box");
 const roleSelect = document.getElementById("role");
 const statusEl = document.getElementById("status");
 const transcriptEl = document.getElementById("transcript");
+const rawEl = document.getElementById("raw");
 const downloads = new Downloads(document.getElementById("downloads"));
 
 const VAD_SILENCE_RMS_THRESHOLD = 0.01;
@@ -90,6 +91,7 @@ startBtn.onclick = async () => {
   startBtn.disabled = true;
   stopBtn.disabled = false;
   transcriptEl.textContent = "";
+  rawEl.textContent = "";
   transcriptEl.classList.toggle("preview", previewCheckbox.checked);
   downloads.clear();
   speechDetected = false;
@@ -136,11 +138,13 @@ startBtn.onclick = async () => {
     const phoneWav = phoneMode ? wavBlob(sentChunks, STREAM_SAMPLE_RATE) : null;
     try {
       const data = phoneWav
-        ? await transcribe(phoneWav, "call.wav")
-        : await transcribe(originalBlob, "recording.webm");
-      transcriptEl.textContent = data.text || "(no speech detected)";
+        ? await transcribe(phoneWav, "call.wav", { format: true })
+        : await transcribe(originalBlob, "recording.webm", { format: true });
+      transcriptEl.textContent = data.formatted || data.text || "(no speech detected)";
+      // Keep the raw words visible: a wrong digit is easy to miss in the formatted text.
+      rawEl.textContent = data.text ? `Raw text: ${data.text}` : "";
       transcriptEl.classList.remove("preview");
-      timeline.final = { t: elapsed(), text: data.text };
+      timeline.final = { t: elapsed(), text: data.text, formatted: data.formatted };
       statusEl.textContent = "done";
     } catch (err) {
       statusEl.textContent = "error: " + err.message;

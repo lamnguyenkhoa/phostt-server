@@ -12,6 +12,9 @@ LAST = {"một": 1, "mốt": 1, "hai": 2, "ba": 3, "bốn": 4, "tư": 4, "lăm":
 SCALES = {"nghìn": 10**3, "ngàn": 10**3, "triệu": 10**6, "tỷ": 10**9, "tỉ": 10**9}
 CUE_BEFORE = {"ngày", "mùng", "mồng", "tháng", "số", "quận"}
 CUE_AFTER = {"giờ", "phút", "giây", "tuổi"}
+# After "năm mười": "five to ten" of these. Not "tuổi": "năm mười tuổi" = the year I was 10.
+RANGE_OF = {"năm", "tháng", "tuần", "ngày", "phút", "giây", "người", "lần", "cái", "đồng", "đô",
+            "nghìn", "ngàn", "triệu", "tỷ", "tỉ"}
 YEAR_WORDS = {"nay", "ngoái", "sau", "trước", "tới", "qua"}  # "năm nay" = this year
 
 
@@ -153,6 +156,10 @@ def to_digits(text: str) -> str:
         if _at(w, i) == "tư" and _at(w, i - 1) == "tháng":
             out.append("4")
             i += 1
+            continue
+        if w[i:i + 2] == ["năm", "mười"] and _at(w, i + 2) in RANGE_OF and _at(w, i - 1) != "tháng":
+            out += ["5", "10"]  # "năm mười năm" = 5 to 10 years, not "năm 10 năm"
+            i += 2
             continue
         found = _number(w, i)
         if not found:

@@ -61,11 +61,15 @@ export function wavBlob(chunks, sampleRate) {
   return new Blob([view.buffer], { type: "audio/wav" });
 }
 
-// POST audio to /transcribe. words=true also returns per-word times.
-export async function transcribe(blob, filename, { words = false } = {}) {
+// POST audio to /transcribe. words=true also returns per-word times; format=true also
+// returns "formatted", the text with digits, punctuation and capitals.
+export async function transcribe(blob, filename, { words = false, format = false } = {}) {
+  const query = new URLSearchParams();
+  if (words) query.set("words", "true");
+  if (format) query.set("format", "true");
   const form = new FormData();
   form.append("file", blob, filename);
-  const res = await fetch(`/transcribe${words ? "?words=true" : ""}`, { method: "POST", body: form });
+  const res = await fetch(`/transcribe?${query}`, { method: "POST", body: form });
   if (!res.ok) throw new Error(`/transcribe answered ${res.status}`);
   return res.json();
 }

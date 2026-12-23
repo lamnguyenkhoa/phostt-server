@@ -12,6 +12,9 @@ import numpy as np
 import onnxruntime
 
 MARKS = ["", ",", ".", ":", "?", "!"]
+# Spoken fillers the model likes to capitalize mid-sentence, as if "á" were Asia.
+FILLERS = {"á", "à", "ạ", "ờ", "ừ", "ấy"}
+ASIA_BEFORE, ASIA_AFTER = {"châu", "đông", "nam", "bắc", "tây", "trung"}, {"châu", "âu", "đông", "rập"}
 MAX_CHARS = 16
 WINDOW, STEP, MARGIN = 512, 256, 128  # words; each kept label has 128 words of context
 
@@ -76,7 +79,10 @@ class Punctuator:
             return ""
         marks, cases = self.labels([w.rstrip("%") or w for w in words])
         out, sentence_start = [], True
-        for word, mark, case in zip(words, marks, cases):
+        for i, (word, mark, case) in enumerate(zip(words, marks, cases)):
+            if word in FILLERS and not (word == "á" and (
+                    words[max(i - 1, 0)] in ASIA_BEFORE or words[min(i + 1, len(words) - 1)] in ASIA_AFTER)):
+                case = 0
             # Leave numbers and words that already have capitals ("Zalo") as they are.
             if word == word.lower() and not any(c.isdigit() for c in word):
                 word = _apply_case(word, case)
