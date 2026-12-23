@@ -11,6 +11,7 @@ toolchain, no Docker.
 """
 import asyncio
 import logging
+import mimetypes
 import os
 import subprocess
 import tempfile
@@ -50,10 +51,14 @@ HOTWORDS_SCORE = float(os.environ.get("HOTWORDS_SCORE", "2.0"))
 _PAD_HEAD = np.zeros(SAMPLE_RATE // 2, dtype=np.float32)
 _PAD_TAIL = np.zeros(SAMPLE_RATE, dtype=np.float32)
 # Live preview (/ws/stream): re-transcribe the in-progress window whenever at least
-# STREAM_UPDATE_SECONDS of new audio has arrived, and commit the window once it reaches
-# STREAM_WINDOW_SECONDS so each pass stays short.
+# STREAM_UPDATE_SECONDS of new audio has arrived. Its text is locked in (and the window
+# restarted) at the next pause of STREAM_PAUSE_SECONDS, so words are never cut in half;
+# with no pause, at the quietest point once the window reaches STREAM_WINDOW_SECONDS.
+# /transcribe decodes recordings longer than this in pieces, split at pauses.
+TRANSCRIBE_CHUNK_SECONDS = float(os.environ.get("TRANSCRIBE_CHUNK_SECONDS", "30.0"))
 STREAM_UPDATE_SECONDS = float(os.environ.get("STREAM_UPDATE_SECONDS", "1.0"))
-STREAM_WINDOW_SECONDS = float(os.environ.get("STREAM_WINDOW_SECONDS", "10.0"))
+STREAM_PAUSE_SECONDS = float(os.environ.get("STREAM_PAUSE_SECONDS", "0.5"))
+STREAM_WINDOW_SECONDS = float(os.environ.get("STREAM_WINDOW_SECONDS", "15.0"))
 
 
 def _ffmpeg_bin() -> str:
@@ -140,7 +145,21 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
+# Windows can map .js to text/plain in the registry, and browsers refuse to run an ES
+# module served as text/plain.
+mimetypes.add_type("text/javascript", ".js")
+mimetypes.add_type("text/css", ".css")
 app.mount("/static", StaticFiles(directory=str(paths.STATIC_DIR)), name="static")
+
+
+@app.middleware("http")
+async def revalidate_static(request, call_next):
+    # The pages are split into several JS modules; a browser mixing cached old files
+    # with new ones breaks them. "no-cache" still caches, but checks for changes first.
+    response = await call_next(request)
+    if request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
 
 
 def load_audio(raw_bytes: bytes) -> np.ndarray:
@@ -162,20 +181,57 @@ def load_audio(raw_bytes: bytes) -> np.ndarray:
         Path(src.name).unlink(missing_ok=True)
 
 
-def _decode(recognizer: "sherpa_onnx.OfflineRecognizer", audio: np.ndarray) -> str:
+def _decode_result(recognizer: "sherpa_onnx.OfflineRecognizer", audio: np.ndarray):
     stream = recognizer.create_stream()
     stream.accept_waveform(SAMPLE_RATE, audio)
     recognizer.decode_stream(stream)
-    return stream.result.text.strip()
+    return stream.result
 
 
-def has_speech(audio: np.ndarray) -> bool:
+def _decode(recognizer: "sherpa_onnx.OfflineRecognizer", audio: np.ndarray) -> str:
+    return _decode_result(recognizer, audio).text.strip()
+
+
+def _apply_case(text: str) -> str:
+    return text.lower() if TEXT_CASE == "lower" else text
+
+
+def _word_times(result, duration: float) -> "list[dict]":
+    """Words with start/end in seconds of the original audio (head padding removed).
+
+    The model stamps each token with the time it was emitted, close to where the word
+    starts. A word ends where the next one starts, at most 1 s later so pauses don't
+    count. Hotword aliases are not applied here.
+    """
+    pad = len(_PAD_HEAD) / SAMPLE_RATE
+    found = []
+    for token, t in zip(result.tokens, result.timestamps):
+        if token.startswith((" ", "\u2581")) or not found:
+            found.append({"word": "", "start": max(0.0, t - pad)})
+        found[-1]["word"] += token.replace("\u2581", " ").strip()
+    found = [w for w in found if w["word"]]
+    for cur, nxt in zip(found, found[1:] + [None]):
+        end = nxt["start"] if nxt else duration
+        cur["word"] = _apply_case(cur["word"])
+        cur["end"] = round(min(max(end, cur["start"]), cur["start"] + 1.0, duration), 2)
+        cur["start"] = round(min(cur["start"], duration), 2)
+    return found
+
+
+def _vad_config(min_silence_seconds: float) -> "sherpa_onnx.VadModelConfig":
     config = sherpa_onnx.VadModelConfig()
     config.silero_vad.model = str(MODEL_DIR / VAD_FILE)
     config.silero_vad.threshold = VAD_THRESHOLD
     config.silero_vad.min_speech_duration = 0.1
-    config.silero_vad.min_silence_duration = 0.1
+    config.silero_vad.min_silence_duration = min_silence_seconds
+    # Only real pauses should end a segment, not a length limit.
+    config.silero_vad.max_speech_duration = 300.0
     config.sample_rate = SAMPLE_RATE
+    return config
+
+
+def has_speech(audio: np.ndarray) -> bool:
+    config = _vad_config(0.1)
     # Stateful, so one per call; it loads in a few ms.
     vad = sherpa_onnx.VoiceActivityDetector(config, buffer_size_in_seconds=1)
     window = config.silero_vad.window_size
@@ -187,24 +243,133 @@ def has_speech(audio: np.ndarray) -> bool:
     return not vad.empty()
 
 
-def transcribe_array(audio: np.ndarray) -> str:
+def transcribe_array(audio: np.ndarray, with_words: bool = False):
+    """Text of the clip; with_words=True returns (text, word times) instead.
+
+    Clips longer than TRANSCRIBE_CHUNK_SECONDS are decoded in pieces split at pauses:
+    the encoder's memory grows with the square of the length (a 10 min clip asked for
+    29 GB).
+    """
+    bounds = [0, *_long_audio_cuts(audio), len(audio)]
+    texts, words = [], []
+    for start, end in zip(bounds, bounds[1:]):
+        result = _decode_piece(audio[start:end])
+        if result is None:
+            continue
+        texts.append(result.text.strip())
+        if with_words:
+            offset = start / SAMPLE_RATE
+            for w in _word_times(result, (end - start) / SAMPLE_RATE):
+                words.append({**w, "start": round(w["start"] + offset, 2), "end": round(w["end"] + offset, 2)})
+    text = model_state["fix_aliases"](_apply_case(" ".join(t for t in texts if t)))
+    return (text, words) if with_words else text
+
+
+def _decode_piece(audio: np.ndarray):
+    """sherpa-onnx result for one piece, or None when it holds no speech."""
     # The model never outputs "nothing": silence and noise come back as "ừ". Gate on
-    # Silero VAD and return "" when it hears no speech. Only a gate -- the whole clip is
-    # still decoded, so no context is cut off at segment edges.
+    # Silero VAD and return None when it hears no speech. Only a gate -- the whole piece
+    # is still decoded, so no context is cut off at segment edges.
     if len(audio) < SAMPLE_RATE // 10 or not has_speech(audio):
-        return ""
-    text = _decode(model_state["recognizer"], np.concatenate([_PAD_HEAD, audio, _PAD_TAIL]))
-    if TEXT_CASE == "lower":
-        text = text.lower()
-    return model_state["fix_aliases"](text)
+        return None
+    return _decode_result(model_state["recognizer"], np.concatenate([_PAD_HEAD, audio, _PAD_TAIL]))
+
+
+def _long_audio_cuts(audio: np.ndarray) -> "list[int]":
+    """Where to split a clip longer than TRANSCRIBE_CHUNK_SECONDS: at the quietest
+    stretch between a third of the limit and the limit, so each piece ends in a pause.
+    Empty for shorter clips. (Energy, not Silero: running the VAD over a 10 min clip
+    took 27 s, three times the decoding itself.)"""
+    max_len = int(TRANSCRIBE_CHUNK_SECONDS * SAMPLE_RATE)
+    cuts, start = [], 0
+    while len(audio) - start > max_len:
+        start += _quietest_point(audio[start:start + max_len], max_len // 3, max_len)
+        cuts.append(start)
+    return cuts
 
 
 @app.post("/transcribe")
-async def transcribe(file: UploadFile):
+async def transcribe(file: UploadFile, words: bool = False):
+    """words=true adds per-word start/end times: {"text", "words": [{word, start, end}]}."""
     raw_bytes = await file.read()
     # Run decode + inference off the event loop so live-preview sockets stay responsive.
     audio = await asyncio.to_thread(load_audio, raw_bytes)
-    return {"text": await asyncio.to_thread(transcribe_array, audio)}
+    if not words:
+        return {"text": await asyncio.to_thread(transcribe_array, audio)}
+    text, word_times = await asyncio.to_thread(transcribe_array, audio, True)
+    return {"text": text, "words": word_times}
+
+
+class _PauseFinder:
+    """Finds pauses of at least STREAM_PAUSE_SECONDS in one socket's audio stream.
+
+    Fed only new audio; positions are sample offsets from the start of the stream.
+    Silero reports a stretch of speech once the pause after it is long enough, so a
+    pause shows up about STREAM_PAUSE_SECONDS after it starts.
+    """
+
+    def __init__(self):
+        self.restart(0)
+
+    def restart(self, position: int) -> None:
+        """Start over at a lock-in point. The detector keeps audio from the last pause
+        on, so without a restart its buffer would grow for the whole call."""
+        self.vad = sherpa_onnx.VoiceActivityDetector(
+            _vad_config(STREAM_PAUSE_SECONDS), buffer_size_in_seconds=STREAM_WINDOW_SECONDS + 10)
+        self.base = self.fed = position
+        self.cuts: "list[int]" = []
+
+    def feed(self, audio: np.ndarray) -> None:
+        if len(audio):
+            self.vad.accept_waveform(audio)
+            self.fed += len(audio)
+        while not self.vad.empty():
+            segment = self.vad.front
+            # Cut just after the speech ends: inside the pause, before the next word.
+            self.cuts.append(self.base + segment.start + len(segment.samples) + _PAUSE_CUT_OFFSET)
+            self.vad.pop()
+
+    def take_cut(self, window_start: int, window_len: int) -> "int | None":
+        """The latest pause that leaves at least _MIN_LOCK_SAMPLES to lock in, relative
+        to the window, or None."""
+        usable = [c - window_start for c in self.cuts
+                  if _MIN_LOCK_SAMPLES <= c - window_start <= window_len]
+        return max(usable) if usable else None
+
+
+# Lock in at least this much audio at a pause, so a lone "dạ" waits for more context.
+_MIN_LOCK_SAMPLES = SAMPLE_RATE
+_PAUSE_CUT_OFFSET = SAMPLE_RATE // 10
+
+
+def _quietest_point(audio: np.ndarray, lo: int, hi: int) -> int:
+    """Middle of the quietest 300 ms of audio[lo:hi], in samples. 300 ms of quiet is a
+    pause between words; a shorter dip can be the silence inside a consonant."""
+    frame = SAMPLE_RATE // 100  # 10 ms
+    span = 30                   # frames: 300 ms
+    first, last = lo // frame, min(hi, len(audio)) // frame
+    if last - first < span:
+        return (lo + min(hi, len(audio))) // 2
+    energy = (audio[first * frame:last * frame].reshape(-1, frame) ** 2).mean(axis=1)
+    smoothed = np.convolve(energy, np.ones(span) / span, mode="valid")
+    return (first + int(np.argmin(smoothed)) + span // 2) * frame
+
+
+def _preview_pass(pauses: _PauseFinder, window: np.ndarray, window_start: int):
+    """One preview pass: (samples to lock in, their text, text of the rest).
+
+    Text is locked in at a pause, so no word is split. Without a pause the window
+    grows until STREAM_WINDOW_SECONDS, then it is cut at its quietest point.
+    """
+    pauses.feed(window[pauses.fed - window_start:])
+    cut = pauses.take_cut(window_start, len(window))
+    if cut is None and len(window) >= STREAM_WINDOW_SECONDS * SAMPLE_RATE:
+        # Second half of the window, leaving out the last 0.5 s (likely mid-word).
+        cut = _quietest_point(window, len(window) // 2, len(window) - SAMPLE_RATE // 2)
+    if cut is None:
+        return 0, "", transcribe_array(window)
+    pauses.restart(window_start + cut)
+    return cut, transcribe_array(window[:cut]), transcribe_array(window[cut:])
 
 
 @app.websocket("/ws/stream")
@@ -219,13 +384,14 @@ async def stream(websocket: WebSocket):
     """
     await websocket.accept()
     update_samples = int(STREAM_UPDATE_SECONDS * SAMPLE_RATE)
-    window_samples = int(STREAM_WINDOW_SECONDS * SAMPLE_RATE)
     window = np.empty(0, dtype=np.float32)  # audio since the last commit
+    window_start = 0                        # stream position of window[0], in samples
     committed: "list[str]" = []
+    pauses = _PauseFinder()
     audio_arrived = asyncio.Event()
 
     async def preview_loop():
-        nonlocal window
+        nonlocal window, window_start
         transcribed_len = 0
         while True:
             await audio_arrived.wait()
@@ -234,14 +400,15 @@ async def stream(websocket: WebSocket):
                 continue
             snapshot = window
             transcribed_len = len(snapshot)
-            text = await asyncio.to_thread(transcribe_array, snapshot)
-            if len(snapshot) >= window_samples:
-                if text:
-                    committed.append(text)
-                # The receiver only ever appends, so everything past the snapshot is new.
-                window = window[len(snapshot):]
-                transcribed_len = 0
-                text = ""
+            cut, locked_text, text = await asyncio.to_thread(_preview_pass, pauses, snapshot, window_start)
+            if cut:
+                if locked_text:
+                    committed.append(locked_text)
+                # The receiver only ever appends, so slicing the current window keeps
+                # audio that arrived during the pass.
+                window = window[cut:]
+                window_start += cut
+                transcribed_len = len(snapshot) - cut
             await websocket.send_json({"text": " ".join(committed + [text]).strip()})
 
     preview_task = asyncio.create_task(preview_loop())

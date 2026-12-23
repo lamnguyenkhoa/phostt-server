@@ -1,0 +1,54 @@
+body { font-family: system-ui, sans-serif; max-width: 760px; margin: 24px auto 40px; padding: 0 16px; }
+button { font-size: 16px; padding: 8px 20px; margin-right: 8px; }
+label { margin-left: 8px; }
+code { font-family: ui-monospace, Consolas, monospace; font-size: 13px; background: #f3f3f3; padding: 1px 4px; border-radius: 3px; }
+.hint { color: #666; font-size: 14px; }
+
+nav { display: flex; gap: 16px; padding-bottom: 8px; border-bottom: 1px solid #ddd; }
+nav a { color: #0b57d0; text-decoration: none; }
+nav a[aria-current="page"] { color: #000; font-weight: 600; }
+
+#status { color: #666; margin: 12px 0; }
+#transcript { border: 1px solid #ccc; border-radius: 6px; padding: 12px; min-height: 120px; white-space: pre-wrap; }
+.preview { color: #888; font-style: italic; }
+#downloads { margin: 8px 0; }
+#downloads a { margin-right: 16px; }
+
+/* Form rows: phone settings, replay options */
+fieldset { margin: 12px 0; border: 1px solid #ccc; border-radius: 6px; padding: 8px 12px; }
+fieldset .row { margin: 6px 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+fieldset .row > label:first-child { width: 140px; margin-left: 0; }
+fieldset output { width: 70px; color: #444; }
+fieldset .hint { margin: 8px 0 4px; }
+fieldset .row .hint { margin: 0; }
+.row-inline { display: flex; align-items: center; gap: 8px; margin: 12px 0 4px; }
+.row-inline > label:first-child { margin-left: 0; font-weight: 600; }
+#phone-box fieldset { margin-top: 4px; }
+input[type="number"] { width: 70px; }
+
+/* Replay page */
+.file-card, .session-card { border: 1px solid #ddd; border-radius: 6px; padding: 8px 12px; margin: 8px 0; }
+.file-head { font-weight: 600; margin-bottom: 6px; }
+.file-card audio { width: 100%; height: 32px; }
+.file-card .ref { display: block; margin: 6px 0 0; font-size: 14px; color: #444; }
+.file-card textarea { display: block; width: 100%; box-sizing: border-box; margin-top: 2px; font: inherit; }
+.session-head .state { color: #666; font-size: 14px; margin-left: 8px; }
+.session-card progress { width: 100%; }
+.session-text { white-space: pre-wrap; max-height: 6em; overflow-y: auto; }
+#results { overflow-x: auto; }
+table.results { border-collapse: collapse; width: 100%; margin: 16px 0 8px; font-size: 14px; }
+table.results th, table.results td { border: 1px solid #ddd; padding: 4px 8px; text-align: left; vertical-align: top; }
+table.results th { background: #f5f5f5; }
+.notes { color: #555; font-size: 14px; }
+details { margin: 6px 0; }
+details p { margin: 4px 0 4px 16px; }
+
+/* API guide */
+#dev { line-height: 1.5; }
+#dev table { border-collapse: collapse; width: 100%; margin: 12px 0; font-size: 14px; }
+#dev th, #dev td { border: 1px solid #ddd; padding: 6px 8px; text-align: left; vertical-align: top; }
+#dev th { background: #f5f5f5; }
+#dev pre { background: #f6f8fa; border: 1px solid #ddd; border-radius: 6px; padding: 12px; overflow-x: auto; margin: 0; }
+#dev pre code { background: none; padding: 0; }
+#dev .code { position: relative; margin: 12px 0; }
+#dev .copy { position: absolute; top: 6px; right: 6px; font-size: 12px; padding: 2px 10px; margin: 0; }

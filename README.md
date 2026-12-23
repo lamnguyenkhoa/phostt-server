@@ -18,7 +18,7 @@ uv run src/main.py               # http://0.0.0.0:8123
 uv run src/main.py --port 9000
 ```
 
-Then open `http://localhost:8123/static/index.html` (test page with mic) or `/docs`.
+Then open `http://localhost:8123/static/index.html` (test pages, see below) or `/docs`.
 
 `run-phostt-server.bat` / `run-phostt-server.sh` do the same and load `.env`. For
 installing on another machine, as a systemd service, or offline, see
@@ -36,6 +36,7 @@ uv run src/main.py --ssl-certfile cert.pem --ssl-keyfile key.pem
 
 - `POST /transcribe` takes a multipart file upload (`file`) and returns `{"text": "..."}`.
   It accepts any format ffmpeg decodes (WAV, MP3, browser WebM/Opus, M4A, …).
+  `?words=true` adds `"words": [{"word", "start", "end"}]` (seconds, approximate).
 - `WS /ws/stream` gives a live preview. Send raw PCM16LE mono 16kHz binary frames. You
   receive `{"text": "..."}` messages, each holding the whole preview so far, about once a
   second. Close the socket when done, then POST the recording to `/transcribe` for the
@@ -44,6 +45,18 @@ uv run src/main.py --ssl-certfile cert.pem --ssl-keyfile key.pem
 
 Silence or noise returns `""` (a Silero VAD gate filters it out). The output has no
 punctuation and is lowercased by default (`TEXT_CASE`).
+
+## Test pages
+
+Served under `/static/`:
+
+- `index.html`: mic test with live preview. **Phone mode** makes the mic sound like a
+  phone call (8 kHz G.711, packet loss, noise, clipping) and saves each session.
+- `replay.html`: plays recorded calls to the server as if live, then reports how fast
+  words show up in the preview, how often shown text changes, and WER against a
+  reference transcript. Splits stereo calls into caller and dispatcher, and can run
+  many calls at once as a load test.
+- `api.html`: API guide with examples.
 
 ## Loanwords (hotwords.txt)
 
@@ -84,8 +97,10 @@ load it).
 | `HOTWORDS_SCORE` | `2.0` | Default boost per hotword |
 | `TEXT_CASE` | `lower` | `lower`, or `upper`/`none` for the model's raw uppercase |
 | `FFMPEG_BIN` | bundled | Use a specific ffmpeg instead of the imageio-ffmpeg one |
+| `TRANSCRIBE_CHUNK_SECONDS` | `30.0` | `/transcribe`: longer recordings are decoded in pieces split at pauses (a 10 min recording in one piece needs ~29 GB) |
 | `STREAM_UPDATE_SECONDS` | `1.0` | `/ws/stream`: minimum new audio before the preview reruns |
-| `STREAM_WINDOW_SECONDS` | `10.0` | `/ws/stream`: window length before its text is committed |
+| `STREAM_PAUSE_SECONDS` | `0.5` | `/ws/stream`: a pause this long locks in the preview text so far |
+| `STREAM_WINDOW_SECONDS` | `15.0` | `/ws/stream`: with no pause, the text is locked in at the quietest point once the window reaches this length |
 
 ## Performance
 
