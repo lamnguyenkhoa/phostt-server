@@ -5,6 +5,10 @@ models
 *.pem
 .env
 server.log
+server.log.1
+watchdog.log
+watchdog.log.1
+watchdog.pid
 *.zip
 *.rar
 dist

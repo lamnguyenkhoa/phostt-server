@@ -11,6 +11,7 @@ Copy these to the target machine (git, zip, or scp):
 ```
 pyproject.toml  uv.lock  .python-version  README.md  hotwords.txt  .env.example
 run-phostt-server.bat  run-phostt-server.sh  install-phostt-service.sh
+start-watchdog-phostt.bat  stop-watchdog-phostt.bat  watchdog-phostt.ps1  stop-watchdog-phostt.ps1
 src/  static/
 models/        # optional: ~75MB; without it the server downloads it on first start
 ```
@@ -86,11 +87,22 @@ Re-run `make_cert.py` if the machine's IP changes.
 
 Pick one:
 
-|Option|Starts when|Visible window|
-|-|-|-|
-|Startup folder|The user signs in|Yes|
-|NSSM service|The machine boots|No (logs to `server.log`)|
-|Task Scheduler|The machine boots|No|
+|Option|Starts when|Visible window|Restarts if closed or crashed|
+|-|-|-|-|
+|Watchdog|The user signs in (with a Startup shortcut)|No (logs to `server.log`)|Yes, also if it hangs|
+|Startup folder|The user signs in|Yes|No|
+|NSSM service|The machine boots|No (logs to `server.log`)|Yes|
+|Task Scheduler|The machine boots|No|No|
+
+**Watchdog.** Double-click `start-watchdog-phostt.bat` to run the server in the background, and
+`stop-watchdog-phostt.bat` to stop it. If the server crashes, is closed, or stops answering
+`/health`, the watchdog restarts it. Restarts are listed in `watchdog.log`.
+
+- Run `run-phostt-server.bat` once first to install dependencies, then close it (the
+  offline bundle doesn't need this).
+- After changing `.env` or `hotwords.txt`, run stop, then start.
+- To start it at sign-in, make a Startup shortcut as described below, but to
+  `start-watchdog-phostt.bat`.
 
 **Startup folder (simplest).** Put a *shortcut* to `run-phostt-server.bat` in the
 user's Startup folder. Don't copy the bat file itself: it runs from its own folder, so
