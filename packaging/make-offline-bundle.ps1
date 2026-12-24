@@ -59,7 +59,8 @@ Remove-Item -Force $req
 
 # 5. Copy the app. .env and *.pem stay behind: they belong to this machine.
 foreach ($d in @("src", "static", "models")) { Copy-Tree (Join-Path $root $d) (Join-Path $out $d) }
-foreach ($f in @("hotwords.txt", ".env.example", "README.md", "INSTALL.md")) { Copy-Item $f $out }
+foreach ($f in @("hotwords.txt", ".env.example", "README.md", "INSTALL.md",
+    "start-watchdog-phostt.bat", "stop-watchdog-phostt.bat", "watchdog-phostt.ps1", "stop-watchdog-phostt.ps1")) { Copy-Item $f $out }
 Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $out "models\hotwords.active.txt")
 Copy-Item (Join-Path $PSScriptRoot "offline-run-phostt-server.bat") (Join-Path $out "run-phostt-server.bat")
 
