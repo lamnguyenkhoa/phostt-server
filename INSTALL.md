@@ -98,8 +98,9 @@ Pick one:
 `stop-watchdog-phostt.bat` to stop it. If the server crashes, is closed, or stops answering
 `/health`, the watchdog restarts it. Restarts are listed in `watchdog.log`.
 
-- Run `run-phostt-server.bat` once first to install dependencies, then close it (the
-  offline bundle doesn't need this).
+- The first run installs dependencies and downloads the models in a visible window, then
+  starts the server in the background. If that fails, the window stays open with the error;
+  run it again to retry. You don't need to run `run-phostt-server.bat` first.
 - After changing `.env` or `hotwords.txt`, run stop, then start.
 - To start it at sign-in, make a Startup shortcut as described below, but to
   `start-watchdog-phostt.bat`.

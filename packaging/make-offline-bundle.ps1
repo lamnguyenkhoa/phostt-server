@@ -33,7 +33,7 @@ if (-not (Get-Command uv -ErrorAction SilentlyContinue)) { throw "uv is not on P
 # 1. Make sure .venv matches uv.lock, and the model is downloaded.
 Invoke-Checked uv @("sync", "--frozen")
 if (-not (Test-Path "models\encoder.int8.onnx") -or -not (Test-Path "models\silero_vad.onnx") -or -not (Test-Path "models\punctuation\MODEL_LICENSE.md")) {
-    Invoke-Checked uv @("run", "--frozen", "src/download_model.py")
+    Invoke-Checked uv @("run", "--frozen", "src/download_model.py", "models")
 }
 
 # 2. Locate the uv-managed Python that .venv was built from.

@@ -19,7 +19,8 @@ param(
     [int]$FailureThreshold = 3,
     [int]$HealthTimeoutSeconds = 10,
     # How long a fresh start may take to answer its first health check. Generous,
-    # because the first run may be downloading models.
+    # in case the server has to download models (start-watchdog-phostt.bat normally
+    # does that beforehand).
     [int]$StartupTimeoutSeconds = 600
 )
 
@@ -110,7 +111,7 @@ try {
     # Offline bundle first, then the environment uv creates.
     $python = @('python\python.exe', '.venv\Scripts\python.exe') |
         ForEach-Object { Join-Path $appDir $_ } | Where-Object { Test-Path $_ } | Select-Object -First 1
-    if (-not $python) { throw 'no Python found; run run-phostt-server.bat once to install, close it, then try again' }
+    if (-not $python) { throw 'no Python found; use start-watchdog-phostt.bat, which installs it' }
 
     Import-DotEnv
     if (-not $env:PYTHONIOENCODING) { $env:PYTHONIOENCODING = 'utf-8' }

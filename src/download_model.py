@@ -5,10 +5,11 @@ upstream): the int8 sherpa-onnx export, ~75MB. Filenames are normalized to the s
 names phostt uses (encoder.int8.onnx, decoder.onnx, joiner.int8.onnx), so a model dir
 populated by the phostt CLI (~/.phostt/models) works here too, and vice versa.
 
-    uv run src/download_model.py            # into models/
+    uv run src/download_model.py            # into MODEL_DIR, or models/ if unset
     uv run src/download_model.py D:/models  # somewhere else (then set MODEL_DIR)
 """
 import hashlib
+import os
 import shutil
 import sys
 import tarfile
@@ -60,7 +61,10 @@ def download(model_dir: Path = paths.MODEL_DIR) -> Path:
     model_dir.mkdir(parents=True, exist_ok=True)
     if not (model_dir / VAD_FILE).is_file():
         print(f"Downloading {VAD_URL} ...")
-        urllib.request.urlretrieve(VAD_URL, model_dir / VAD_FILE)
+        # Rename when complete, so an interrupted download isn't taken for the model.
+        part = model_dir / (VAD_FILE + ".part")
+        urllib.request.urlretrieve(VAD_URL, part)
+        part.replace(model_dir / VAD_FILE)
     if model_present(model_dir):
         print(f"Done. Model is in {model_dir}")
         return model_dir
@@ -118,6 +122,10 @@ def download_punctuation(model_dir: Path = paths.MODEL_DIR) -> Path:
 
 
 if __name__ == "__main__":
-    target = Path(sys.argv[1]) if len(sys.argv) > 1 else paths.MODEL_DIR
+    target = Path(sys.argv[1] if len(sys.argv) > 1 else os.environ.get("MODEL_DIR") or paths.MODEL_DIR)
     download(target)
-    download_punctuation(target)
+    try:
+        download_punctuation(target)
+    except Exception as exc:
+        print(f"Could not download the punctuation model: {exc}", file=sys.stderr)
+        sys.exit(3)  # run-phostt-server.bat treats this one as optional
