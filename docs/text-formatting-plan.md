@@ -104,12 +104,23 @@ Digits by rule, then CunCAPU, on the whole joined transcript, so a sentence that
 
 - **It can't fix recognition errors.** "ăn chậm" (should be "ăn chặn") stays wrong and
   looks more trustworthy once formatted.
-- **It works from words only,** so it can't hear pauses or a questioning tone. On a real
+- **The model works from words only,** so it can't hear a questioning tone (pauses: see section 5). On a real
   57 s clip it wrote "cho 50 tỷ. Sau khi điều tra ra tôi không cần…", with the full stop
   probably in the wrong place, and it missed the question mark after "đúng không".
 - **A wrong digit is worse than a number in words.** Keep `text` available beside
   `formatted`, above all for the addresses and phone numbers in
   [dispatch-call-plan.md](dispatch-call-plan.md).
 
-Possible later improvement: use the word times we already have, and favour a full stop
-where there is a long pause.
+## 5. Update 2026-12-24: pauses, and scores on conversation
+
+A silence of 0.2 s or more in the audio now makes a sentence end more likely. Measured
+with `eval/score.py` on 50 hand-corrected conversational clips, ignoring each clip's last mark:
+
+| | Errors as written | Sentence ends (F1) | Any mark (F1) |
+|-|-|-|-|
+| Tuning, 31 clips: without → with pauses | 9.2% → 8.9% | 39 → 54 | 58 → 63 |
+| Held back, 19 clips: without → with pauses | 9.9% → 10.1% | 19 → 29 | 53 → 55 |
+
+Sentence ends are still the weak spot: speakers often run sentences together without a
+pause. Gaps between word times were a weaker signal than silence in the audio. The next
+step would be fine-tuning the punctuation model on conversational text.

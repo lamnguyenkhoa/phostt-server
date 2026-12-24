@@ -15,6 +15,10 @@ MARKS = ["", ",", ".", ":", "?", "!"]
 # Spoken fillers the model likes to capitalize mid-sentence, as if "á" were Asia.
 FILLERS = {"á", "à", "ạ", "ờ", "ừ", "ấy"}
 ASIA_BEFORE, ASIA_AFTER = {"châu", "đông", "nam", "bắc", "tây", "trung"}, {"châu", "âu", "đông", "rập"}
+# After a silence this long (seconds) a sentence end is more likely. Tuned with
+# eval/score.py on conversational clips; 0.1-0.3 s all helped.
+PAUSE_SECONDS, PAUSE_BONUS = 0.2, 2.0
+SENTENCE_ENDS = [MARKS.index(m) for m in ".?!"]
 MAX_CHARS = 16
 WINDOW, STEP, MARGIN = 512, 256, 128  # words; each kept label has 128 words of context
 
@@ -40,7 +44,7 @@ class Punctuator:
         digest = hashlib.blake2b(word.encode("utf-8"), digest_size=8).digest()
         return 1 + len(self.words) + int.from_bytes(digest, "little") % self.buckets
 
-    def _labels(self, words: "list[str]"):
+    def _labels(self, words: "list[str]", pauses=None):
         n = len(words)
         char_ids = np.zeros((1, n, MAX_CHARS), np.int64)
         char_mask = np.zeros((1, n, MAX_CHARS), np.float32)
@@ -57,27 +61,32 @@ class Punctuator:
             "syll_ids": np.array([[self._word_id(w) for w in lowered]], np.int64),
             "char_ids": char_ids, "char_mask": char_mask, "feats": feats,
             "mask": np.ones((1, n, 1), np.float32)})
-        return marks[0].argmax(-1), cases[0].argmax(-1)
+        marks = marks[0].copy()
+        if pauses is not None:
+            after_pause = np.flatnonzero(np.asarray(pauses) >= PAUSE_SECONDS)
+            marks[np.ix_(after_pause, SENTENCE_ENDS)] += PAUSE_BONUS
+        return marks.argmax(-1), cases[0].argmax(-1)
 
-    def labels(self, words: "list[str]"):
+    def labels(self, words: "list[str]", pauses=None):
         """(mark label, case label) arrays for any number of words."""
         n = len(words)
         marks, cases = np.zeros(n, int), np.zeros(n, int)
         start = 0
         while True:
             end = min(start + WINDOW, n)
-            m, c = self._labels(words[start:end])
+            m, c = self._labels(words[start:end], None if pauses is None else pauses[start:end])
             keep = 0 if start == 0 else MARGIN  # later windows overwrite the overlap
             marks[start + keep:end], cases[start + keep:end] = m[keep:], c[keep:]
             if end == n:
                 return marks, cases
             start += STEP
 
-    def restore(self, text: str) -> str:
+    def restore(self, text: str, pauses=None) -> str:
+        """pauses: seconds of silence after each word of text, if known."""
         words = unicodedata.normalize("NFC", text).split()
         if not words:
             return ""
-        marks, cases = self.labels([w.rstrip("%") or w for w in words])
+        marks, cases = self.labels([w.rstrip("%") or w for w in words], pauses)
         out, sentence_start = [], True
         for i, (word, mark, case) in enumerate(zip(words, marks, cases)):
             if word in FILLERS and not (word == "á" and (

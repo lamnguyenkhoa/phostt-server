@@ -1,6 +1,6 @@
 """Score the formatting code against eval/corrections.json. Run: uv run eval/score.py
 
-Uses the saved recognizer text, so it needs only the punctuation model. "tune" clips may
+Uses the saved recognizer text and audio, so it needs only the punctuation model. "tune" clips may
 be used to improve the code; "test" clips only to check it, so don't read their mistakes.
 The last mark of a clip is ignored, because clips are cut off mid-sentence.
 """
@@ -8,8 +8,11 @@ import json
 import re
 import sys
 import unicodedata
+import wave
 from difflib import SequenceMatcher
 from pathlib import Path
+
+import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "src"))
@@ -29,6 +32,15 @@ def tokens(text: str) -> "list[tuple[str, str]]":
 def matched(a: list, b: list):
     for block in SequenceMatcher(None, a, b, False).get_matching_blocks():
         yield from ((block.a + i, block.b + i) for i in range(block.size))
+
+
+def formatted(clip: dict, use_audio: bool = True) -> str:
+    if not use_audio:
+        return formatting.format_text(clip["text"])
+    with wave.open(str(HERE / "data" / "audio" / f"{clip['id']}.wav")) as f:
+        audio = np.frombuffer(f.readframes(f.getnframes()), np.int16)
+        audio = audio[::f.getnchannels()].astype(np.float32) / 32768
+        return formatting.format_text(clip["text"], clip["words"], audio, f.getframerate())
 
 
 def edits(ref: list, hyp: list) -> int:
@@ -75,4 +87,5 @@ if __name__ == "__main__":
         print(f"{split}: {len(done)} clips")
         print("  plain    ", score((ref, c["text"]) for ref, c in done))
         print("  first    ", score((ref, c["draft"]) for ref, c in done))
-        print("  now      ", score((ref, formatting.format_text(c["text"])) for ref, c in done))
+        print("  no pauses", score((ref, formatted(c, False)) for ref, c in done))
+        print("  now      ", score((ref, formatted(c)) for ref, c in done))

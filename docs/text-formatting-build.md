@@ -822,4 +822,4 @@ To repeat the FLEURS check on the original machine, the clips and `references.ts
 
 - Formatting the live preview.
 - Formatting individual `words`.
-- Using pauses to place full stops.
+- Using pauses to place full stops (added later; see section 5 of the plan).

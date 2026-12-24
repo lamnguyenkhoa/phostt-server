@@ -1,5 +1,6 @@
 import re
 
+import numpy as np
 import pytest
 
 import formatting
@@ -47,6 +48,28 @@ def test_windows_match_a_single_pass(loaded):
     assert (single[0] == windowed[0]).all() and (single[1] == windowed[1]).all()
 
 
+def test_silence_after():
+    speech, silence = np.full(16000, 0.3, np.float32), np.zeros(8000, np.float32)
+    audio = np.concatenate([speech, silence, speech])
+    words = [{"word": "a", "start": 0.0}, {"word": "b", "start": 0.6}, {"word": "c", "start": 1.5}]
+    assert formatting.silence_after(words, audio, 16000) == [0.0, 0.5, 0.0]
+    assert formatting.silence_after([], audio, 16000) == []
+
+
+def test_pauses_follow_merged_words():
+    spoken = "cho năm chục tỷ sau khi".split()
+    assert formatting._carry_over([0, 0, 0, 0.7, 0, 0], spoken, "cho 50 tỷ sau khi".split()) == [0, 0, 0.7, 0, 0]
+
+
+@needs_model
+def test_a_pause_ends_the_sentence(loaded):
+    text = "chị không có cảm giác gì hết từ rất lâu rồi chị cứ nghĩ chị là một người đạo diễn"
+    pauses = [0.0] * 18
+    pauses[6] = 0.7
+    assert "hết. Từ" not in formatting._punctuator.restore(text)
+    assert "hết. Từ" in formatting._punctuator.restore(text, pauses)
+
+
 def test_missing_model_returns_plain_text(tmp_path):
     assert not formatting.load(tmp_path)
     assert formatting.format_text("năm chục tỷ") == "năm chục tỷ"
@@ -54,7 +77,7 @@ def test_missing_model_returns_plain_text(tmp_path):
 
 def test_failure_returns_plain_text(monkeypatch):
     class Broken:
-        def restore(self, text):
+        def restore(self, text, pauses=None):
             raise RuntimeError("boom")
 
     monkeypatch.setattr(formatting, "_punctuator", Broken())

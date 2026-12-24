@@ -310,7 +310,8 @@ async def transcribe(file: UploadFile, words: bool = False, format: bool = False
         # The rules and the model expect lowercase, whatever TEXT_CASE is; the aliases
         # then put back the casing from hotwords.txt ("Zalo").
         plain = model_state["fix_aliases"](text.lower())
-        response["formatted"] = await asyncio.to_thread(formatting.format_text, plain)
+        response["formatted"] = await asyncio.to_thread(
+            formatting.format_text, plain, word_times, audio, SAMPLE_RATE)
     return response
 
 
