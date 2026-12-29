@@ -59,6 +59,10 @@ if ($failed) {
 }
 if ($stopped -eq 0) {
     Write-Host 'Nothing was running from this folder (or it runs under another Windows account: try as administrator).'
+} else {
+    # Shown by the status window that start-watchdog-phostt.bat leaves open.
+    $line = '{0} [INFO] stopped by stop-watchdog-phostt.bat' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
+    try { Add-Content -Path (Join-Path $PSScriptRoot 'watchdog.log') -Value $line -Encoding utf8 } catch {}
 }
 Remove-Item $pidPath -ErrorAction SilentlyContinue
 exit 0

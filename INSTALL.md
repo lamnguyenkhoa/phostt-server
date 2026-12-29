@@ -89,14 +89,15 @@ Pick one:
 
 |Option|Starts when|Visible window|Restarts if closed or crashed|
 |-|-|-|-|
-|Watchdog|The user signs in (with a Startup shortcut)|No (logs to `server.log`)|Yes, also if it hangs|
+|Watchdog|The user signs in (with a Startup shortcut)|Status only; safe to close (logs to `server.log`)|Yes, also if it hangs|
 |Startup folder|The user signs in|Yes|No|
 |NSSM service|The machine boots|No (logs to `server.log`)|Yes|
 |Task Scheduler|The machine boots|No|No|
 
 **Watchdog.** Double-click `start-watchdog-phostt.bat` to run the server in the background, and
 `stop-watchdog-phostt.bat` to stop it. If the server crashes, is closed, or stops answering
-`/health`, the watchdog restarts it. Restarts are listed in `watchdog.log`.
+`/health`, the watchdog restarts it. Restarts are listed in `watchdog.log`, which the start
+window keeps showing; closing that window doesn't stop anything.
 
 - The first run installs dependencies and downloads the models in a visible window, then
   starts the server in the background. If that fails, the window stays open with the error;
