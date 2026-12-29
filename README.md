@@ -39,9 +39,12 @@ uv run src/main.py --ssl-certfile cert.pem --ssl-keyfile key.pem
   `?words=true` adds `"words": [{"word", "start", "end"}]` (seconds, approximate).
   `?format=true` adds `"formatted"`: the same words with digits, punctuation and capitals
   ("Cô sẽ cho 50 tỷ."). It can't fix misheard words, and `text` stays as it is.
+  The form field `hotwords` boosts extra words in this recording only (see
+  [Loanwords](#loanwords-hotwordstxt)).
 - `WS /ws/stream` gives a live preview. Send raw PCM16LE mono 16kHz binary frames. You
   receive `{"text": "..."}` messages, each holding the whole preview so far, about once a
-  second. Close the socket when done, then POST the recording to `/transcribe` for the
+  second. Send the text frame `{"hotwords": ["Phú Mỹ Hưng", "Zalo"]}` at any time to set
+  the words to boost from then on. Close the socket when done, then POST the recording to `/transcribe` for the
   final text.
 - `GET /health` returns `{"status": "ok", "device": "cpu" | "cuda", "model": "...", "formatting": true}`.
   `formatting` is false when the punctuation model could not be loaded.
@@ -83,6 +86,20 @@ offline :3.0                    # optional per-word boost (default HOTWORDS_SCOR
   `modified_beam_search`; aliases always apply.
 - Keep boosts moderate: at a boost of 4 the model started repeating words
   ("zalo zalo").
+
+**Per request:** words that matter for one call only (the caller's street, a name) can be
+sent with it, on top of `hotwords.txt` and without a restart:
+
+```bash
+curl -F file=@call.wav -F "hotwords=Nguyễn Thị Thập, Phú Mỹ Hưng" http://localhost:8123/transcribe
+```
+
+- Separate words with commas or newlines. At most 200 are used, at the default boost;
+  aliases and `:3.0` boosts only work in the file.
+- Write numbers as words ("Ba Tháng Hai"). Words with digits or symbols can't be boosted;
+  `/transcribe` lists them in `skipped_hotwords`, `/ws/stream` only logs how many.
+- The output uses the casing you send, so write common words in lowercase.
+- Send the list to both `/ws/stream` and `/transcribe`; the server doesn't link the two.
 
 ## Configuration
 

@@ -32,6 +32,10 @@ Any chunk size works; 50–250 ms per frame is a good range.</p>
 <p>Each message is the <strong>whole preview so far</strong>, not just new words. Replace what you display; don't append.
 During silence the text may stay the same or be <code>""</code>.</p>
 
+<p><strong>Optional:</strong> to help with names and English words, send a text message with the words this call is likely to contain:</p>
+<div class="code"><button class="copy" type="button">Copy</button><pre><code class="json">{"hotwords": ["Nguyễn Thị Thập", "Phú Mỹ Hưng", "Zalo"]}</code></pre></div>
+<p>You can send it at any time, for example as soon as the caller's district is known. Each message replaces the previous list and applies from the next update; text that is already final in the preview stays as it is.</p>
+
 <h3>2. Record the full audio at the same time</h3>
 <p>Keep your own copy of the recording, in any format ffmpeg can decode (WAV, MP3, WebM/Opus from <code>MediaRecorder</code>, and so on).
 Do not rebuild it from the preview stream. Use the original recording, ideally at the device's native quality.</p>
@@ -50,6 +54,10 @@ Do not rebuild it from the preview stream. Use the original recording, ideally a
 Times are approximate: the model marks roughly where a word starts, and a word ends where the next one starts.</p>
 <p>Add <code>?format=true</code> to also get readable text with digits, punctuation and capitals:
 <code>{"text": "cô sẽ cho năm chục tỷ", "formatted": "Cô sẽ cho 50 tỷ."}</code>.</p>
+
+<p>Add the form field <code>hotwords</code> to boost words in this recording only, separated by commas. Send the same list as on the socket; the server doesn't link the two:</p>
+<div class="code"><button class="copy" type="button">Copy</button><pre><code class="bash">curl -X POST {{HTTP}}://{{HOST}}/transcribe -F "file=@recording.mp3" -F "hotwords=Nguyễn Thị Thập, Phú Mỹ Hưng, Zalo"</code></pre></div>
+<p>The output uses the casing you send. At most 200 words are used. Write numbers as words ("Ba Tháng Hai"): entries with digits or symbols can't be boosted and come back in <code>skipped_hotwords</code>.</p>
 
 <h3>Example: browser (JavaScript)</h3>
 <p>The essentials only. This page's own source (view source) is the full version, with auto-stop on silence and error handling.

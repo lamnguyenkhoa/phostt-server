@@ -16,6 +16,7 @@ File format, one entry per line ("#" starts a comment):
 """
 import re
 import struct
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -43,6 +44,35 @@ def parse(path: Path) -> "list[Hotword]":
         score = float(m["score"]) if m["score"] else None
         entries.append(Hotword(" ".join(m["word"].split()), score, aliases))
     return entries
+
+
+# Limits for one request's list. A list of 168 words was tested without harm; a much
+# longer one makes similar-sounding words compete.
+MAX_REQUEST_WORDS = 200
+MAX_REQUEST_WORD_LENGTH = 100
+_SPELLABLE = re.compile(r"[^\W\d_]+(?: [^\W\d_]+)*")
+
+
+class RequestHotwords:
+    """Words sent with one request (separated by commas or newlines), used on top of
+    hotwords.txt. Words the model cannot write (digits, symbols) and words over the
+    limits land in `skipped` instead of failing the request."""
+
+    def __init__(self, text: str = ""):
+        words: "dict[str, str]" = {}  # uppercase -> as sent; drops duplicates
+        self.skipped: "list[str]" = []
+        for raw in re.split(r"[,\n]", unicodedata.normalize("NFC", text)):
+            word = " ".join(raw.split())
+            if not word or word.upper() in words:
+                continue
+            if (len(words) < MAX_REQUEST_WORDS and len(word) <= MAX_REQUEST_WORD_LENGTH
+                    and _SPELLABLE.fullmatch(word)):
+                words[word.upper()] = word
+            else:
+                self.skipped.append(word)
+        # The format of sherpa-onnx's create_stream(hotwords=...); None when empty.
+        self.sherpa = "/".join(words) or None
+        self.fix_casing = build_replacer([Hotword(w) for w in words.values()])
 
 
 def write_sherpa_file(entries: "list[Hotword]", dest: Path) -> None:

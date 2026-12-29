@@ -10,6 +10,7 @@ Windows/Linux/macOS wheels, so the whole server installs with `uv sync` -- no Ru
 toolchain, no Docker.
 """
 import asyncio
+import json
 import logging
 import mimetypes
 import os
@@ -20,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 import sherpa_onnx
-from fastapi import FastAPI, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 
 import formatting
@@ -41,6 +42,8 @@ TEXT_CASE = os.environ.get("TEXT_CASE", "lower").lower()
 # "modified_beam_search" costs ~40% more CPU than phostt's "greedy_search" (still ~60x
 # real time) and recovers words greedy drops on short, fast clips.
 DECODING_METHOD = os.environ.get("DECODING_METHOD", "modified_beam_search")
+# Giving sherpa-onnx per-request hotwords in greedy mode kills the whole process.
+CAN_BOOST = DECODING_METHOD == "modified_beam_search"
 MAX_ACTIVE_PATHS = int(os.environ.get("MAX_ACTIVE_PATHS", "8"))
 # Silero VAD speech threshold. The default 0.5 missed real quiet speech in testing.
 VAD_THRESHOLD = float(os.environ.get("VAD_THRESHOLD", "0.3"))
@@ -82,27 +85,25 @@ model_state = {}
 
 def _hotword_options() -> dict:
     """Load hotwords.txt: set up alias replacement, and return the recognizer options
-    that enable boosting (empty when there's nothing to boost)."""
-    model_state["fix_aliases"] = lambda text: text
-    if not HOTWORDS_FILE.is_file():
-        return {}
-    entries = hotwords.parse(HOTWORDS_FILE)
-    if not entries:
-        return {}
+    that enable boosting, for the file and for words sent with a request."""
+    entries = hotwords.parse(HOTWORDS_FILE) if HOTWORDS_FILE.is_file() else []
     model_state["fix_aliases"] = hotwords.build_replacer(entries)
-    logger.info("Hotwords from %s: %s", HOTWORDS_FILE, ", ".join(e.word for e in entries))
-    if DECODING_METHOD != "modified_beam_search":
+    if entries:
+        logger.info("Hotwords from %s: %s", HOTWORDS_FILE, ", ".join(e.word for e in entries))
+    if not CAN_BOOST:
         logger.warning("Hotword boosting needs DECODING_METHOD=modified_beam_search; "
-                       "only the aliases in %s will apply.", HOTWORDS_FILE.name)
+                       "only aliases and casing will apply.")
         return {}
-    sherpa_file = MODEL_DIR / "hotwords.active.txt"
-    hotwords.write_sherpa_file(entries, sherpa_file)
-    return {
-        "hotwords_file": str(sherpa_file),
+    options = {
         "hotwords_score": HOTWORDS_SCORE,
         "modeling_unit": "bpe",
         "bpe_vocab": str(hotwords.ensure_bpe_vocab(MODEL_DIR)),
     }
+    if entries:
+        sherpa_file = MODEL_DIR / "hotwords.active.txt"
+        hotwords.write_sherpa_file(entries, sherpa_file)
+        options["hotwords_file"] = str(sherpa_file)
+    return options
 
 
 def _load_recognizer(provider: str) -> "sherpa_onnx.OfflineRecognizer":
@@ -188,8 +189,13 @@ def load_audio(raw_bytes: bytes) -> np.ndarray:
         Path(src.name).unlink(missing_ok=True)
 
 
-def _decode_result(recognizer: "sherpa_onnx.OfflineRecognizer", audio: np.ndarray):
-    stream = recognizer.create_stream()
+NO_HOTWORDS = hotwords.RequestHotwords()
+
+
+def _decode_result(recognizer: "sherpa_onnx.OfflineRecognizer", audio: np.ndarray,
+                   extra: hotwords.RequestHotwords = NO_HOTWORDS):
+    # sherpa-onnx boosts these on top of the ones from hotwords.txt.
+    stream = recognizer.create_stream(hotwords=extra.sherpa if CAN_BOOST else None)
     stream.accept_waveform(SAMPLE_RATE, audio)
     recognizer.decode_stream(stream)
     return stream.result
@@ -250,7 +256,13 @@ def has_speech(audio: np.ndarray) -> bool:
     return not vad.empty()
 
 
-def transcribe_array(audio: np.ndarray, with_words: bool = False):
+def _fix_hotwords(text: str, extra: hotwords.RequestHotwords) -> str:
+    """Apply the aliases, and the casing the hotwords were written in."""
+    return extra.fix_casing(model_state["fix_aliases"](text))
+
+
+def transcribe_array(audio: np.ndarray, with_words: bool = False,
+                     extra: hotwords.RequestHotwords = NO_HOTWORDS):
     """Text of the clip; with_words=True returns (text, word times) instead.
 
     Clips longer than TRANSCRIBE_CHUNK_SECONDS are decoded in pieces split at pauses:
@@ -260,7 +272,7 @@ def transcribe_array(audio: np.ndarray, with_words: bool = False):
     bounds = [0, *_long_audio_cuts(audio), len(audio)]
     texts, words = [], []
     for start, end in zip(bounds, bounds[1:]):
-        result = _decode_piece(audio[start:end])
+        result = _decode_piece(audio[start:end], extra)
         if result is None:
             continue
         texts.append(result.text.strip())
@@ -268,18 +280,19 @@ def transcribe_array(audio: np.ndarray, with_words: bool = False):
             offset = start / SAMPLE_RATE
             for w in _word_times(result, (end - start) / SAMPLE_RATE):
                 words.append({**w, "start": round(w["start"] + offset, 2), "end": round(w["end"] + offset, 2)})
-    text = model_state["fix_aliases"](_apply_case(" ".join(t for t in texts if t)))
+    text = _fix_hotwords(_apply_case(" ".join(t for t in texts if t)), extra)
     return (text, words) if with_words else text
 
 
-def _decode_piece(audio: np.ndarray):
+def _decode_piece(audio: np.ndarray, extra: hotwords.RequestHotwords):
     """sherpa-onnx result for one piece, or None when it holds no speech."""
     # The model never outputs "nothing": silence and noise come back as "ừ". Gate on
     # Silero VAD and return None when it hears no speech. Only a gate -- the whole piece
     # is still decoded, so no context is cut off at segment edges.
     if len(audio) < SAMPLE_RATE // 10 or not has_speech(audio):
         return None
-    return _decode_result(model_state["recognizer"], np.concatenate([_PAD_HEAD, audio, _PAD_TAIL]))
+    return _decode_result(model_state["recognizer"],
+                          np.concatenate([_PAD_HEAD, audio, _PAD_TAIL]), extra)
 
 
 def _long_audio_cuts(audio: np.ndarray) -> "list[int]":
@@ -296,20 +309,26 @@ def _long_audio_cuts(audio: np.ndarray) -> "list[int]":
 
 
 @app.post("/transcribe")
-async def transcribe(file: UploadFile, words: bool = False, format: bool = False):
+async def transcribe(file: UploadFile, words: bool = False, format: bool = False,
+                     request_hotwords: str = Form("", alias="hotwords")):
     """words=true adds per-word start/end times: {"text", "words": [{word, start, end}]}.
-    format=true adds "formatted": the text with digits, punctuation and capitals."""
+    format=true adds "formatted": the text with digits, punctuation and capitals.
+    The form field "hotwords" lists words to boost in this recording only, separated by
+    commas or newlines; ones that can't be used come back in "skipped_hotwords"."""
+    extra = hotwords.RequestHotwords(request_hotwords)
     raw_bytes = await file.read()
     # Run decode + inference off the event loop so live-preview sockets stay responsive.
     audio = await asyncio.to_thread(load_audio, raw_bytes)
-    text, word_times = await asyncio.to_thread(transcribe_array, audio, True)
+    text, word_times = await asyncio.to_thread(transcribe_array, audio, True, extra)
     response = {"text": text}
+    if extra.skipped:
+        response["skipped_hotwords"] = extra.skipped
     if words:
         response["words"] = word_times
     if format:
         # The rules and the model expect lowercase, whatever TEXT_CASE is; the aliases
-        # then put back the casing from hotwords.txt ("Zalo").
-        plain = model_state["fix_aliases"](text.lower())
+        # then put back the casing the hotwords were written in ("Zalo").
+        plain = _fix_hotwords(text.lower(), extra)
         response["formatted"] = await asyncio.to_thread(
             formatting.format_text, plain, word_times, audio, SAMPLE_RATE)
     return response
@@ -370,7 +389,8 @@ def _quietest_point(audio: np.ndarray, lo: int, hi: int) -> int:
     return (first + int(np.argmin(smoothed)) + span // 2) * frame
 
 
-def _preview_pass(pauses: _PauseFinder, window: np.ndarray, window_start: int):
+def _preview_pass(pauses: _PauseFinder, window: np.ndarray, window_start: int,
+                  extra: hotwords.RequestHotwords):
     """One preview pass: (samples to lock in, their text, text of the rest).
 
     Text is locked in at a pause, so no word is split. Without a pause the window
@@ -382,9 +402,26 @@ def _preview_pass(pauses: _PauseFinder, window: np.ndarray, window_start: int):
         # Second half of the window, leaving out the last 0.5 s (likely mid-word).
         cut = _quietest_point(window, len(window) // 2, len(window) - SAMPLE_RATE // 2)
     if cut is None:
-        return 0, "", transcribe_array(window)
+        return 0, "", transcribe_array(window, extra=extra)
     pauses.restart(window_start + cut)
-    return cut, transcribe_array(window[:cut]), transcribe_array(window[cut:])
+    return (cut, transcribe_array(window[:cut], extra=extra),
+            transcribe_array(window[cut:], extra=extra))
+
+
+def _parse_stream_hotwords(message: str) -> "hotwords.RequestHotwords | None":
+    """Hotwords from a /ws/stream text message, or None if it isn't a valid one. A bad
+    message must not end a live call, so it is only logged (without its content)."""
+    try:
+        value = json.loads(message)["hotwords"]
+        if isinstance(value, list):
+            value = "\n".join(value)
+        extra = hotwords.RequestHotwords(value)
+    except (ValueError, KeyError, TypeError):
+        logger.warning('Ignored a /ws/stream text message: expected {"hotwords": ["...", ...]}')
+        return None
+    if extra.skipped:
+        logger.warning("Skipped %d hotwords sent to /ws/stream", len(extra.skipped))
+    return extra
 
 
 @app.websocket("/ws/stream")
@@ -393,7 +430,9 @@ async def stream(websocket: WebSocket):
 
     The client sends raw PCM16LE mono 16kHz audio as binary frames and closes the socket
     when done. The server replies with {"text": "..."} -- the full preview so far, which
-    replaces the previous one. Only one inference runs at a time per socket; audio that
+    replaces the previous one. A text frame {"hotwords": ["...", ...]} sets the words to
+    boost from then on, replacing the previous list; text already locked in keeps its
+    words. Only one inference runs at a time per socket; audio that
     arrives meanwhile is picked up by the next pass, so a slow device just updates less
     often instead of falling behind.
     """
@@ -402,6 +441,7 @@ async def stream(websocket: WebSocket):
     window = np.empty(0, dtype=np.float32)  # audio since the last commit
     window_start = 0                        # stream position of window[0], in samples
     committed: "list[str]" = []
+    extra = NO_HOTWORDS
     pauses = _PauseFinder()
     audio_arrived = asyncio.Event()
 
@@ -415,7 +455,8 @@ async def stream(websocket: WebSocket):
                 continue
             snapshot = window
             transcribed_len = len(snapshot)
-            cut, locked_text, text = await asyncio.to_thread(_preview_pass, pauses, snapshot, window_start)
+            cut, locked_text, text = await asyncio.to_thread(
+                _preview_pass, pauses, snapshot, window_start, extra)
             if cut:
                 if locked_text:
                     committed.append(locked_text)
@@ -436,6 +477,8 @@ async def stream(websocket: WebSocket):
                 pcm16 = np.frombuffer(message["bytes"], dtype=np.int16)
                 window = np.concatenate([window, pcm16.astype(np.float32) / 32768.0])
                 audio_arrived.set()
+            elif message.get("text"):
+                extra = _parse_stream_hotwords(message["text"]) or extra
     except WebSocketDisconnect:
         pass
     finally:
